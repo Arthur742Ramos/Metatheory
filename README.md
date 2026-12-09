@@ -10,7 +10,7 @@ A comprehensive **programming language metatheory library for Lean 4**, now span
 Metatheory formalizes core results from programming language theory:
 
 - **Generic Rewriting Framework**: Abstract rewriting systems with multiple confluence proof techniques
-- **Decreasing Diagrams**: Non-terminating confluence example and parameterized family
+- **Decreasing Diagrams**: Non-terminating confluence example, parameterized family, and a Lean-verified finite certificate checker (`lake exe ddcert`, see [below](#decreasing-diagrams-certificate-checker-ddcert))
 - **Lambda Calculus**: Church-Rosser theorem via parallel reduction (Takahashi's method), βη-confluence via Hindley-Rosen, call-by-value reduction
 - **Combinatory Logic**: Confluence of SK-combinators, derived combinators (I, B, C, W) with identity proofs
 - **Simply Typed Lambda Calculus**: Subject reduction and strong normalization (Tait's method)
@@ -59,7 +59,8 @@ lake build
 Optional strict check (placeholders + axioms/constants):
 
 ```bash
-powershell -ExecutionPolicy Bypass -File scripts/check.ps1
+bash scripts/check.sh                                         # Linux/macOS
+powershell -ExecutionPolicy Bypass -File scripts/check.ps1    # Windows
 ```
 
 ## No Sorries / Axioms
@@ -77,6 +78,133 @@ name = "Metatheory"
 git = "https://github.com/Arthur742Ramos/Metatheory.git"
 rev = "main"
 ```
+
+## Decreasing-Diagrams Certificate Checker (`ddcert`)
+
+`ddcert` is a command-line checker for finite decreasing-diagram confluence
+certificates. Its accept/reject decision is the Lean function
+`selfContainedCheck`, whose soundness is proved in Lean. It checks certificates.
+It does not search for them, and it is not a complete confluence prover.
+
+### Run it
+
+The toolchain is pinned by `lean-toolchain` (`leanprover/lean4:v4.24.0`; elan
+selects it automatically). From the repository root:
+
+```bash
+lake build                                                    # builds the library and the ddcert executable
+lake exe ddcert check-external examples/ddcert/tiny-ok.json
+# ok: external certificate checks for examples/ddcert/tiny-ok.json   (exit 0)
+```
+
+`lake exe ddcert` with no arguments prints every subcommand. The checking ones are:
+
+| Command | Artifact | Checked against |
+|---------|----------|-----------------|
+| `check-external <file>` | compressed JSON | the step list in the file (self-contained) |
+| `check-external-raw <file>` | uncompressed JSON | the step list in the file (self-contained) |
+| `check-example <file>` | compressed JSON | the relation defined in `Rewriting/DecreasingDiagramsExample.lean` |
+| `check-family <n> <file>` | compressed JSON | the relation defined in `Rewriting/DecreasingDiagramsFamily.lean` |
+
+### Certificate format
+
+[`examples/ddcert/tiny-ok.json`](examples/ddcert/tiny-ok.json) is the whole
+system `0 →³ 1`, `0 →² 2`, `2 →¹ 1` (superscripts are labels) plus one
+certificate for its only non-trivial local peak:
+
+```json
+{"steps": [{"label":3,"source":0,"target":1},
+           {"label":2,"source":0,"target":2},
+           {"label":1,"source":2,"target":1}],
+ "certs": [{"source":0,"leftLabel":3,"leftTarget":1,"rightLabel":2,"rightTarget":2,
+            "valley":{"join":1,"leftPath":[],"rightPath":[[1,1]]}}]}
+```
+
+Paths are lists of `[label, next-node]` pairs. The peak `1 ←³ 0 →² 2` is
+closed at `1` by the empty path on the left and the single step `2 →¹ 1` on the
+right. Every label used in the valley (`1`) is below both peak labels (`3` and `2`).
+
+### What an `ok:` means (soundness)
+
+For `check-external`, the guarantee is
+
+```lean
+theorem CompressedRawCertifiedLocallyDecreasing.confluent_of_selfContainedCheck_eq_true
+    (wf : WellFounded lt) {raw : CompressedRawCertifiedLocallyDecreasing α L}
+    (hcheck : raw.selfContainedCheck (lt := lt) = true) :
+    Confluent (LabeledUnion raw.embeddedRelation)
+```
+
+(`Rewriting/DecreasingDiagramsExternal.lean`; `#print axioms` reports only
+`propext` and `Quot.sound`). The CLI instantiates it with `α = L = Nat` and
+`lt = (· < ·)`. In words: if the file parses and the check returns `true`, then
+the unlabeled relation consisting of exactly the listed steps is confluent.
+`check-external-raw` relies on the analogous `RawCertifiedLocallyDecreasing` theorem.
+
+The trusted base is broader than the kernel-checked theorem. The CLI runs the
+checker as compiled code, so you also trust the Lean compiler and runtime,
+the unverified JSON parser (the theorem covers whatever value it produces), and
+the CLI glue in `Ddcert.lean`. The `native_decide` regression theorems in
+`Rewriting/DecreasingDiagramsExternalBenchmarks.lean` additionally rely on
+`Lean.ofReduceBool`.
+
+### Supported scope
+
+- Finite and explicit. The step list *is* the system. Nothing is inferred from
+  a TRS, a grammar, or an infinite family.
+- Nodes and labels are natural numbers. The label order is fixed to `<` on
+  `Nat`. You cannot supply your own order.
+- Valleys use the symmetric shape of `LocallyDecreasing` in
+  `Rewriting/DecreasingDiagrams.lean`: every step on both closing paths must
+  carry a label strictly below *both* peak labels. van Oostrom's full shape
+  also allows, on each side, one step carrying the opposite peak's label and
+  steps below either peak label after it. That shape is not supported.
+- Compressed artifacts list only non-trivial peaks, in the orientation given by
+  step-list order. Trivial or duplicate symmetric entries make the check fail.
+  Raw artifacts list every peak, including trivial ones and both orientations.
+
+### Failure modes: rejection is not a counterexample
+
+The exit code is `0` on `ok:` and `1` on any failure. The message tells the
+failures apart, but it does not say which peak failed:
+
+```text
+$ lake exe ddcert check-external artifacts/decreasing-diagrams/negative/staggered-bad-valley.json
+check failed: external certificate rejected artifacts/decreasing-diagrams/negative/staggered-bad-valley.json
+$ lake exe ddcert check-external artifacts/decreasing-diagrams/negative/malformed.json
+parse failed for artifacts/decreasing-diagrams/negative/malformed.json: offset 10: unexpected end of input
+```
+
+Because the checker is sound but not complete, a rejection can also mean that
+the labeling is outside the supported scope.
+[`examples/ddcert/scope-limit-rejected.json`](examples/ddcert/scope-limit-rejected.json)
+is the same confluent system as `tiny-ok.json` with labels `2, 1, 2`:
+
+```text
+$ lake exe ddcert check-external examples/ddcert/scope-limit-rejected.json
+check failed: external certificate rejected examples/ddcert/scope-limit-rejected.json
+```
+
+The only way to close `1 ←² 0 →¹ 2` is the step `2 →² 1`, and its label `2` is
+not below the peak label `2`. So no certificate for this labeling can pass,
+even though the system is confluent. (van Oostrom's full shape would accept it.)
+Relabeling to `3, 2, 1` gives `tiny-ok.json`, which passes. `ddcert` does not
+search for labelings.
+
+### Regression check
+
+```bash
+scripts/check-ddcert-fixtures.sh
+# ddcert fixtures: 250 passed, 0 failed
+```
+
+This runs `lake exe ddcert` on every committed fixture under
+`artifacts/decreasing-diagrams/` and `examples/ddcert/`. Each positive fixture
+must print `ok:`. Each negative fixture must be rejected for its expected
+reason (`check failed` or `parse failed`). The script writes nothing. By
+contrast, `scripts/regenerate-decreasing-diagrams-artifacts.sh` overwrites the
+published artifacts; see
+[`artifacts/decreasing-diagrams/README.md`](artifacts/decreasing-diagrams/README.md).
 
 ## Quick Start
 
