@@ -1,162 +1,148 @@
-# Getting Started with Metatheory
+# Getting started
 
-This guide will help you get started with the Metatheory library.
+This page takes you to a first Lean file that uses the library. Every code block
+below compiles against commit `70bae84` with `lake env lean`.
 
 ## Prerequisites
 
-- Basic familiarity with Lean 4 syntax
-- Understanding of lambda calculus concepts (optional but helpful)
+- Lean 4 through [elan](https://github.com/leanprover/elan). The pinned
+  toolchain (`v4.24.0`) is installed automatically from `lean-toolchain`.
+- Basic Lean 4 syntax. Some familiarity with the λ-calculus helps.
 
-## Installation
+## Build
 
 ```bash
 git clone https://github.com/Arthur742Ramos/Metatheory.git
 cd Metatheory
-lake build
+lake build Metatheory ddcert
 ```
 
-## Your First Proof
+Name the targets. A bare `lake build` compiles nothing in this repository
+([why](reproducibility.md#build)).
 
-Let's prove that β-reduction preserves some properties. Create a new file `MyProofs.lean`:
+To check a scratch file against the built library:
+
+```bash
+lake env lean MyProofs.lean
+```
+
+## Your first proof
+
+Create `MyProofs.lean`:
 
 ```lean
 import Metatheory
 
 open Metatheory.Lambda
-open Rewriting
 
--- The Church-Rosser theorem is already proved!
--- Let's use it:
-
-example {M N₁ N₂ : Term} (h1 : MultiStep M N₁) (h2 : MultiStep M N₂) :
-    ∃ P, MultiStep N₁ P ∧ MultiStep N₂ P :=
+-- Church–Rosser for β-reduction, used as a lemma.
+example {M N₁ N₂ : Term} (h1 : M →* N₁) (h2 : M →* N₂) :
+    ∃ P, (N₁ →* P) ∧ (N₂ →* P) :=
   confluence h1 h2
 ```
 
-## Understanding De Bruijn Indices
+`→*` is scoped notation for `Metatheory.Lambda.MultiStep`. You get it through
+`open Metatheory.Lambda`.
 
-In Metatheory, lambda terms use de Bruijn indices instead of named variables:
+## De Bruijn indices
 
-```lean
--- Named notation:     λx. λy. x y
--- De Bruijn notation: λ. λ. (var 1) (var 0)
---                          ↑        ↑
---                          │        └── bound by inner λ (distance 0)
---                          └── bound by outer λ (distance 1)
+λ-terms use de Bruijn indices instead of variable names:
 
-open Term
-
-def example_term : Term := lam (lam (app (var 1) (var 0)))
-
--- Using notation:
-def example_term' : Term := ƛ (ƛ (var 1 @ var 0))
+```text
+Named:      λx. λy. x y
+De Bruijn:  λ. λ. (var 1) (var 0)
+                   │       └── bound by the inner λ (distance 0)
+                   └── bound by the outer λ (distance 1)
 ```
 
-### Why De Bruijn?
+```lean
+import Metatheory
 
-1. **No α-equivalence**: `λx.x` and `λy.y` are literally equal (`ƛ (var 0)`)
-2. **Capture-avoiding substitution**: Built into the definition
-3. **Decidable equality**: `Term` derives `DecidableEq`
+open Metatheory.Lambda
+open Term
 
-## Working with the Generic Framework
+def exampleTerm : Term := lam (lam (app (var 1) (var 0)))
 
-The rewriting framework is parameterized over any relation:
+-- Scoped notation: `ƛ` for lam, infix `@` for app.
+-- Parenthesize arguments: `var 1 @ var 0` parses `@var` as explicit application.
+def exampleTerm' : Term := ƛ (ƛ ((var 1) @ (var 0)))
+
+example : exampleTerm = exampleTerm' := rfl
+
+-- M[N] substitutes N for index 0 in M. I is the identity ƛ (var 0).
+example : (var 0)[I] = I := rfl
+```
+
+There is no α-equivalence to manage, because `λx.x` and `λy.y` are the same
+term. `Term` derives `DecidableEq`.
+
+## Multi-step reduction in `Lambda`
+
+`Lambda.MultiStep` is its own inductive (`refl`, `step`), separate from the
+generic `Rewriting.Star`. `Lambda/Generic.lean` connects the two.
 
 ```lean
-import Metatheory.Rewriting.Basic
-import Metatheory.Rewriting.Diamond
+import Metatheory
+
+open Metatheory.Lambda
+
+example {M N P : Term} (h1 : M →β N) (h2 : N →* P) : M →* P :=
+  MultiStep.step h1 h2
+
+example {M N P : Term} (h1 : M →* N) (h2 : N →* P) : M →* P :=
+  MultiStep.trans h1 h2
+```
+
+## Using the generic framework
+
+`Rewriting.Terminating r` is `WellFounded (fun a b => Plus r b a)`. A
+decreasing measure is enough to prove it:
+
+```lean
+import Metatheory
 
 open Rewriting
 
--- Define your own relation
 inductive MyStep : Nat → Nat → Prop where
   | dec : n > 0 → MyStep n (n - 1)
 
--- Prove properties using the generic framework
-example : Terminating MyStep := by
-  intro n
-  induction n with
-  | zero =>
-    constructor
-    intro m hm
-    cases hm
-    omega
-  | succ n ih =>
-    constructor
-    intro m hm
-    cases hm with
-    | dec h =>
-      simp at *
-      exact ih
+theorem MyStep.lt {a b : Nat} (h : MyStep a b) : b < a := by
+  cases h; omega
+
+theorem MyStep.plus_lt {a b : Nat} (h : Plus MyStep a b) : b < a := by
+  induction h with
+  | single h => exact h.lt
+  | tail _ h ih => exact Nat.lt_trans h.lt ih
+
+example : Terminating MyStep :=
+  Subrelation.wf (fun h => MyStep.plus_lt h) (InvImage.wf id Nat.lt_wfRel.wf)
 ```
 
-## The Module Structure
+From here, `Rewriting.confluent_of_terminating_localConfluent` (Newman) needs
+only a local-confluence proof. `StringRewriting/Confluence.lean` follows this
+pattern for a real system.
 
-```
-Metatheory/
-├── Rewriting/     ← Generic framework (start here for foundations)
-├── Lambda/        ← Untyped lambda calculus
-├── CL/            ← Combinatory logic
-├── TRS/           ← Term rewriting
-├── StringRewriting/
-└── STLC/          ← Simply typed lambda calculus
-```
+## Suggested reading order
 
-### Recommended Reading Order
-
-1. **`Rewriting/Basic.lean`**: Core definitions (Star, Diamond, Confluent)
-2. **`Rewriting/Diamond.lean`**: Diamond → Confluence proof
-3. **`Lambda/Term.lean`**: De Bruijn terms
-4. **`Lambda/Beta.lean`**: β-reduction
-5. **`Lambda/Parallel.lean`**: Parallel reduction
-6. **`Lambda/Confluence.lean`**: Church-Rosser
-
-## Common Patterns
-
-### Using Multi-step Reduction
-
-```lean
-open Rewriting
-
--- Build multi-step reductions
-example {M N P : Term} (h1 : BetaStep M N) (h2 : MultiStep N P) :
-    MultiStep M P :=
-  Star.head h1 h2
-
--- Transitivity
-example {M N P : Term} (h1 : MultiStep M N) (h2 : MultiStep N P) :
-    MultiStep M P :=
-  Star.trans h1 h2
-```
-
-### Working with Substitution
-
-```lean
-open Term
-
--- M[N] means "substitute N for variable 0 in M"
--- Example: (var 0)[I] = I  where I = λx.x
-
-example : (var 0)[I] = I := rfl
-
--- Substitution under lambda needs shifting:
--- (λ. var 0)[N] = λ. var 0  (var 0 is bound, not substituted)
-```
+1. [`Rewriting/Basic.lean`](../Metatheory/Rewriting/Basic.lean): `Star`, `Diamond`, `Confluent`, `Terminating`
+2. [`Rewriting/Diamond.lean`](../Metatheory/Rewriting/Diamond.lean): diamond ⇒ confluence
+3. [`Lambda/Term.lean`](../Metatheory/Lambda/Term.lean): de Bruijn terms, shifting, substitution
+4. [`Lambda/Parallel.lean`](../Metatheory/Lambda/Parallel.lean), [`Complete.lean`](../Metatheory/Lambda/Complete.lean), [`Confluence.lean`](../Metatheory/Lambda/Confluence.lean): Church–Rosser
+5. [`STLC/Normalization.lean`](../Metatheory/STLC/Normalization.lean): Tait's method
+6. [`Rewriting/DecreasingDiagrams.lean`](../Metatheory/Rewriting/DecreasingDiagrams.lean), then [decreasing-diagrams.md](decreasing-diagrams.md)
 
 ## Tips
 
-1. **Use `open` wisely**: `open Metatheory.Lambda` imports Term, BetaStep, etc.
-2. **Check the types**: Use `#check @confluence` to see theorem signatures
-3. **Read the docstrings**: Hover over definitions in VS Code
-4. **Start with examples**: Look at existing proofs before writing your own
+- `#check @confluence` shows a theorem's full signature, including implicit
+  arguments.
+- Many names (`confluence`, `parRed_diamond`, `subject_reduction`) exist in
+  several namespaces. Open only the namespace you mean, or use the fully
+  qualified name.
+- `#print axioms Name` shows what a theorem depends on
+  ([audit](reproducibility.md#sorry-and-axiom-audit)).
 
-## Next Steps
+## Next steps
 
-- Read [Proof Techniques](proof-techniques.md) for detailed explanations
-- Explore the source files for examples
-- Try extending the library with new results!
-
-## Getting Help
-
-- Open an issue on GitHub for bugs or questions
-- Check the references in README for background reading
+- [Proof techniques](proof-techniques.md): how the main proofs work
+- [Theorem map](theorem-map.md): what exists, grouped by question
+- [Research agenda](research-agenda.md): open problems

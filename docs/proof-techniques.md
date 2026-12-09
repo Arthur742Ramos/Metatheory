@@ -1,47 +1,47 @@
-# Proof Techniques in Metatheory
+# Proof techniques
 
-This document provides detailed explanations of the proof techniques used in the Metatheory library.
+This page explains the proof methods used in the core development and where
+each one appears. For a list of results, see the [theorem map](theorem-map.md).
+Lean names below are exact; some signatures are simplified for reading, and
+the sources are linked.
 
-## Table of Contents
+## Contents
 
-1. [Diamond Property and Parallel Reduction](#1-diamond-property-and-parallel-reduction)
-2. [Newman's Lemma](#2-newmans-lemma)
-3. [Hindley-Rosen Lemma](#3-hindley-rosen-lemma)
-4. [Decreasing Diagrams](#4-decreasing-diagrams)
-5. [Logical Relations (Tait's Method)](#5-logical-relations-taits-method)
+1. [Diamond property and parallel reduction](#1-diamond-property-and-parallel-reduction)
+2. [Newman's lemma](#2-newmans-lemma)
+3. [Hindley–Rosen lemma](#3-hindleyrosen-lemma)
+4. [Decreasing diagrams](#4-decreasing-diagrams)
+5. [Logical relations (Tait's method)](#5-logical-relations-taits-method)
+6. [Summary](#summary)
 
 ---
 
-## 1. Diamond Property and Parallel Reduction
+## 1. Diamond property and parallel reduction
 
-### The Problem
+### The problem
 
-The Church-Rosser theorem states that β-reduction is confluent:
+Church–Rosser says that if `M →* N₁` and `M →* N₂`, then `N₁ →* P` and
+`N₂ →* P` for some `P`. Single-step β does **not** have the diamond property,
+so the obvious induction fails. Write `I = λy.y` and take
+`M = (λx. x x) (I I)`:
 
-```
-If M →* N₁ and M →* N₂, then ∃P such that N₁ →* P and N₂ →* P
-```
-
-However, single-step β-reduction does **not** have the diamond property. Consider:
-
-```
-    (λx.xx)(λy.y)
-       /        \
-      ↓          ↓
-(λy.y)(λy.y)   (λx.xx)(λy.y)  -- Different redexes contracted
-      |              |
-      ↓              ↓
-    λy.y        (λy.y)(λy.y)
-                     |
-                     ↓
-                   λy.y
+```text
+                (λx. x x) (I I)
+                /             \
+       outer redex           inner redex
+              ↓                 ↓
+       (I I) (I I)          (λx. x x) I
+              ↓ 2 steps         ↓ 1 step
+             I I       =       I I
 ```
 
-The divergence takes multiple steps to close, not one.
+Contracting the outer redex copies the inner one. The left branch then needs
+two steps to catch up with the right branch, which needs one, so no single
+step closes the diagram.
 
-### The Solution: Parallel Reduction
+### Parallel reduction
 
-Define a relation that contracts **any subset** of redexes simultaneously:
+`ParRed` (notation `⇒`) contracts any set of existing redexes at once:
 
 ```lean
 inductive ParRed : Term → Term → Prop where
@@ -51,287 +51,215 @@ inductive ParRed : Term → Term → Prop where
   | beta : ParRed M M' → ParRed N N' → ParRed (app (lam M) N) (M'[N'])
 ```
 
-Key properties:
-- Reflexive: `M ⇒ M` (contract zero redexes)
-- Contains β: `M → N` implies `M ⇒ N`
-- `M ⇒* N` iff `M →* N`
+It is reflexive, contains single-step β, and is contained in `→*`. So its
+reflexive–transitive closure equals `→*`.
 
-### Complete Development
-
-The **complete development** contracts ALL redexes:
+### Complete development (Takahashi)
 
 ```lean
 def complete : Term → Term
   | var n => var n
   | lam M => lam (complete M)
-  | app (lam M) N => (complete M)[complete N]  -- Contract the redex!
+  | app (lam M) N => (complete M)[complete N]   -- contract the redex
   | app M N => app (complete M) (complete N)
 ```
 
-### The Key Lemma
+The key lemma, `Metatheory.Lambda.par_complete` in
+[`Lambda/Complete.lean`](../Metatheory/Lambda/Complete.lean), is:
 
 ```lean
-theorem parRed_complete : M ⇒ N → N ⇒ complete M
+theorem par_complete {M N : Term} (h : M ⇒ N) : N ⇒ complete M
 ```
 
-This says: no matter which redexes you contract (getting N), you can always reach the complete development.
+Whatever subset of redexes produced `N`, contracting what remains reaches
+`complete M` in one parallel step. So any `N₁ ⇐ M ⇒ N₂` closes at
+`complete M`, which gives the diamond property
+(`Metatheory.Lambda.parRed_diamond`, in
+[`Lambda/Generic.lean`](../Metatheory/Lambda/Generic.lean)).
+`Rewriting.confluent_of_diamond` then gives confluence.
 
-### Diamond Property Follows
-
-```
-        M
-       / \
-      ⇒   ⇒
-     /     \
-    N₁     N₂
-     \     /
-      ⇒   ⇒
-       \ /
-    complete(M)
-```
-
-Since `N₁ ⇒ complete(M)` and `N₂ ⇒ complete(M)`, we have the diamond!
-
-### Files
-
-- `Lambda/Parallel.lean`: ParRed definition
-- `Lambda/Complete.lean`: Complete development
-- `Lambda/Diamond.lean`: Diamond property proof
+Files: `Lambda/Parallel.lean`, `Lambda/Complete.lean`, `Lambda/Diamond.lean`,
+`Lambda/Confluence.lean`. The same pattern appears in `CL/`, `STLCext/`,
+`STLCextBool/` and `SystemF/`.
 
 ---
 
-## 2. Newman's Lemma
-
-### Statement
-
-For **terminating** relations:
-
-```
-Terminating + LocalConfluent → Confluent
-```
-
-Where:
-- **Terminating**: No infinite reduction sequences
-- **LocalConfluent**: One-step divergences can be closed (possibly in multiple steps)
-
-### Why Termination Matters
-
-Without termination, local confluence doesn't imply confluence:
-
-```
-     a
-    / \
-   ↓   ↓
-   b   c
-   |   |
-   ↓   ↓
-   a   a    -- Both reduce back to a!
-```
-
-This is locally confluent (b and c both reach a) but not confluent in general.
-
-### Proof Strategy
-
-The proof uses well-founded induction on the termination ordering:
-
-1. Take a divergence: `a →* b` and `a →* c`
-2. By termination, we can induct on `a`
-3. If the divergence is trivial (a = b or a = c), done
-4. Otherwise, use local confluence on the first steps
-5. Apply IH to close the remaining diagram
-
-### Implementation
+## 2. Newman's lemma
 
 ```lean
-theorem confluent_of_terminating_localConfluent
-    {r : α → α → Prop}
-    (hterm : Terminating r)
-    (hlocal : LocalConfluent r) :
-    Confluent r := by
-  intro a b c hab hac
-  -- Well-founded induction on a
-  induction hterm a with
-  | intro a ha ih =>
-    -- Case analysis on the reductions...
+theorem Rewriting.confluent_of_terminating_localConfluent {r : α → α → Prop}
+    (hterm : Terminating r) (hlc : LocalConfluent r) : Confluent r
 ```
 
-### Application: TRS
+`LocalConfluent r` says that one-step peaks `b ← a → c` can be joined, using
+any number of steps.
 
-For the simple TRS with rules like `0 + x → x`:
+### Why termination is needed
 
-1. **Termination**: Prove via size measure (each step reduces expression size)
-2. **Local confluence**: Check all critical pairs (overlapping rule applications)
-3. **Apply Newman's lemma**: Get full confluence
+Without termination, local confluence does not imply confluence. The standard
+counterexample is:
 
-### Files
+```text
+a ← b ⇄ c → d
+```
 
-- `Rewriting/Newman.lean`: Newman's lemma
-- `TRS/Confluence.lean`: Application to TRS
-- `StringRewriting/Confluence.lean`: Application with critical pairs
+Every one-step peak can be joined. At `b`, the peak `a ← b → c` joins at `a`
+through `c → b → a`. At `c`, the peak `b ← c → d` joins at `d` through
+`b → c → d`. But `a` and `d` are distinct normal forms reachable from `b`, so
+the system is not confluent. The cycle `b ⇄ c` is what breaks termination.
+
+### Proof idea
+
+Use well-founded induction on the start of the divergence, along the converse
+of `Plus r`. Split each branch into its first step and the rest, join the first
+steps by local confluence, and close the two remaining smaller diagrams with
+the induction hypothesis.
+
+### Applications
+
+- [`TRS/Confluence.lean`](../Metatheory/TRS/Confluence.lean): a size measure
+  for termination, plus a case analysis for local confluence.
+- [`StringRewriting/Confluence.lean`](../Metatheory/StringRewriting/Confluence.lean):
+  a length measure, plus critical-pair analysis.
+- [`TRS/FirstOrder/Confluence.lean`](../Metatheory/TRS/FirstOrder/Confluence.lean):
+  the critical pair lemma combined with Newman gives Knuth–Bendix
+  (`confluent_of_terminating_criticalPairsJoinable`).
 
 ---
 
-## 3. Hindley-Rosen Lemma
-
-### Statement
+## 3. Hindley–Rosen lemma
 
 ```lean
-theorem confluent_union :
+theorem Rewriting.confluent_union {r s : α → α → Prop} :
     Confluent r → Confluent s → Commute r s → Confluent (Union r s)
 ```
 
-Where `Commute r s` means: if `a →r b` and `a →s c`, then ∃d with `b →s* d` and `c →r* d`.
+`Union r s a b := r a b ∨ s a b`. In
+[`HindleyRosen.lean`](../Metatheory/Rewriting/HindleyRosen.lean),
+`Commute r s` is a **strong, single-step** condition:
 
-### Intuition
-
-If you have two confluent relations that "play well together" (commute), their union is also confluent.
-
-```
-        a
-       /|\
-      r s r
-     / | \
-    b  c  d
-    |  |  |
-    s* r* s*
-    |  |  |
-    e  e  e
+```lean
+def Commute (r s : α → α → Prop) : Prop :=
+  (∀ a b c, r a b → s a c → ∃ d, s b d ∧ r c d) ∧   -- one-step diamond between r and s
+  (∀ a b c, s a b → r b c → ∃ d, r a d ∧ s d c) ∧   -- s;r can be reordered to r;s
+  (∀ a b c, r a b → s b c → ∃ d, s a d ∧ r d c)     -- r;s can be reordered to s;r
 ```
 
-### Application
-
-Useful when you have multiple reduction rules that are independent (e.g., different evaluation strategies).
-
-### Files
-
-- `Rewriting/HindleyRosen.lean`
+The textbook Hindley–Rosen lemma only needs `r*` and `s*` to commute. The
+version here has a stronger hypothesis, so it applies to fewer pairs of
+relations. Keep this in mind before using it for, say, β ∪ η.
 
 ---
 
-## 4. Decreasing Diagrams
+## 4. Decreasing diagrams
 
-### The Idea (van Oostrom)
+Each step carries a label from a well-founded order. Peaks must close with
+"smaller" steps, and confluence follows even without termination.
 
-Label each reduction step and require that when closing diagrams, the labels "decrease":
-
-```
-      a
-     /l\
-    ↓   ↓
-   b     c
-    \   /
-   <l  <l     -- Labels strictly less than l
-     \ /
-      d
-```
-
-This ensures the closing process terminates.
-
-### Statement
+The Lean statement:
 
 ```lean
-theorem confluent_of_locallyDecreasing
-    (hwf : WellFounded lt)
-    (hld : LocallyDecreasing r lt) :
+theorem Rewriting.confluent_of_locallyDecreasing
+    {r : LabeledARS α L} {lt : L → L → Prop}
+    (wf : WellFounded lt) (hld : LocallyDecreasing r lt) :
     Confluent (LabeledUnion r)
 ```
 
-### Files
+```text
+          a
+     l₁ /   \ l₂
+       b     c
+        \   /           every label on both closing paths
+  (< l₁ ∧ < l₂)         is below l₁ AND below l₂
+          d
+```
 
-- `Rewriting/DecreasingDiagrams.lean`
+This is a **symmetric strict** variant. It is stronger than van Oostrom's
+condition, which allows one facing step labeled `l₂` on the left side (and
+`l₁` on the right) and needs only "below `l₁` or below `l₂`" after it. As a
+result, some finite confluent systems cannot be handled.
+[decreasing-diagrams.md](decreasing-diagrams.md#what-is-formalized) gives a
+counterexample and the consequences for the certificate checker.
+
+The proof goes through semi-confluence, by well-founded induction on the label
+of the single step together with a strip lemma (`joinable_of_starPred_lt`).
+
+Files: [`Rewriting/DecreasingDiagrams.lean`](../Metatheory/Rewriting/DecreasingDiagrams.lean),
+and the certificate layer in `DecreasingDiagramsCertificate.lean`.
 
 ---
 
-## 5. Logical Relations (Tait's Method)
+## 5. Logical relations (Tait's method)
 
 ### Goal
 
-Prove strong normalization for STLC:
-
 ```lean
-theorem strong_normalization : HasType Γ M A → SN M
+theorem Metatheory.STLC.strong_normalization :
+    HasType Γ M A → SN M
 ```
 
-### The Problem
+Here `SN M` is `Acc` along converse β-steps.
 
-Direct structural induction doesn't work because:
-- In `app M N`, the type of M is `A → B`, which is **larger** than `B`
-- We can't apply IH directly
+### Why direct induction fails
 
-### The Solution: Reducibility
+In `app M N` with `M : A → B`, the induction hypothesis says `M` and `N` are
+SN. That does not show `app M N` is SN, because `M` may reduce to a λ and
+create a new redex whose contractum is not a subterm.
 
-Define a predicate `Reducible A M` by induction on **types**:
+### Reducibility
+
+Define a stronger predicate by recursion on **types**
+([`STLC/Normalization.lean`](../Metatheory/STLC/Normalization.lean)):
 
 ```lean
 def Reducible : Ty → Term → Prop
-  | base n, M => SN M
-  | arr A B, M => ∀ N, Reducible A N → Reducible B (app M N)
+  | Ty.base _, M => SN M
+  | Ty.arr A B, M => ∀ N, Reducible A N → Reducible B (Term.app M N)
 ```
 
-Key insight: For arrow types, we quantify over **all** reducible arguments.
+The reducibility conditions are proved together by induction on the type:
 
-### Reducibility Conditions (CR1-CR3)
+1. **CR1** (`cr1_reducible_sn`): reducible terms are SN.
+2. **CR2** (`cr2_reducible_red`): reducibility is preserved by reduction. If
+   `Reducible A M` and `M →β N`, then `Reducible A N`.
+3. **CR3**: a neutral term all of whose one-step reducts are reducible is
+   itself reducible. In particular, variables are reducible.
 
-These are proved by induction on types:
-
-1. **CR1**: `Reducible A M → SN M`
-   - Base: trivial (Reducible = SN)
-   - Arrow: Apply M to a reducible term, use IH
-
-2. **CR2**: `Reducible A M → M → N → Reducible A N`
-   - Reducibility is closed backward under reduction
-
-3. **CR3**: `Neutral M → (∀N, M → N → Reducible A N) → Reducible A M`
-   - Neutral terms with reducible reducts are reducible
-
-### Fundamental Lemma
+### Fundamental lemma
 
 ```lean
-theorem fundamental_lemma :
-    HasType Γ M A →
-    (∀ n A, Γ.get? n = some A → Reducible A (σ n)) →
-    Reducible A (applySubst σ M)
+theorem Metatheory.STLC.fundamental_lemma :
+    HasType Γ M A → ReducibleSubst Γ σ → Reducible A (applySubst σ M)
 ```
 
-If M is well-typed and σ maps variables to reducible terms, then M[σ] is reducible.
+`ReducibleSubst Γ σ` means each `σ n` is reducible at type `Γ[n]`. The identity
+substitution qualifies by CR3, so `Reducible A M`, and CR1 gives `SN M`.
 
-### Proof of Strong Normalization
+The hardest case is the β-redex, `reducible_app_lam`: `(λM) N` is reducible
+when `M[N]` is. Its proof is a nested induction on `SN M`, `SN N`, and the SN
+of each further argument at arrow types.
 
-1. Take well-typed term: `HasType Γ M A`
-2. Use identity substitution (which is reducible by CR3 on variables)
-3. By fundamental lemma: `Reducible A M`
-4. By CR1: `SN M`
-
-### The Hard Part: Beta Redexes
-
-The trickiest case is showing `(λM) N` is reducible when M[N] is reducible.
-
-This requires a complex induction on:
-- SN M (the body)
-- SN N (the argument)
-- For arrow types: SN P (any additional argument)
-
-### Files
-
-- `STLC/Normalization.lean`: Full proof
+System F (`SystemF/StrongNormalization.lean`) uses Girard's reducibility
+candidates, with relational environments for type variables. `STLCext` repeats
+Tait's method for products and sums. `STLCextBool` obtains SN by erasing into
+`STLCext`.
 
 ---
 
 ## Summary
 
-| Technique | When to Use | Key Idea |
-|-----------|-------------|----------|
-| **Parallel Reduction** | Non-terminating systems (λ-calculus) | Contract multiple redexes simultaneously |
-| **Newman's Lemma** | Terminating systems (TRS) | Local confluence + termination → confluence |
-| **Hindley-Rosen** | Union of independent relations | Commuting confluent relations |
-| **Decreasing Diagrams** | Labeled reductions | Labels decrease when closing diagrams |
-| **Logical Relations** | Normalization proofs | Induction on types, not terms |
+| Technique | Use it when | Core idea | Main use here |
+|---|---|---|---|
+| Parallel reduction | non-terminating calculi | contract redexes simultaneously; reach `complete M` | `Lambda`, `CL`, `STLCext*`, `SystemF` |
+| Newman | terminating systems | local confluence + termination | `TRS`, `StringRewriting`, `TRS/FirstOrder` |
+| Hindley–Rosen | unions of relations | confluent + commuting ⇒ confluent union | `Rewriting/HindleyRosen.lean` |
+| Decreasing diagrams | labeled, possibly non-terminating systems | peaks close with smaller labels | `Rewriting/DecreasingDiagrams*.lean` |
+| Logical relations | normalization | induction on types, not terms | `STLC`, `STLCext`, `SystemF` |
 
----
+## Further reading
 
-## Further Reading
-
-1. Takahashi (1995) - Original parallel reduction paper
-2. Barendregt (1984) - Chapter 3 on Church-Rosser
-3. Terese (2003) - Comprehensive treatment of term rewriting
-4. Girard et al. (1989) - Chapter 6 on normalization
+- Takahashi, *Parallel Reductions in λ-Calculus*, Information and Computation 118 (1995)
+- Barendregt, *The Lambda Calculus: Its Syntax and Semantics* (1984), ch. 3
+- Terese, *Term Rewriting Systems* (2003), incl. §14.2 on decreasing diagrams
+- Girard, Lafont and Taylor, *Proofs and Types* (1989), ch. 6 and 14
+- van Oostrom, *Confluence by Decreasing Diagrams*, TCS 126 (1994); see [related work](decreasing-diagrams.md#related-work) for formalizations
