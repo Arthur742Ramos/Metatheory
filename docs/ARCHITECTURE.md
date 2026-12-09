@@ -1,61 +1,62 @@
-# Metatheory Architecture
+# Architecture
 
-This document summarizes the architecture of the `Metatheory` Lean 4 project after reviewing all tracked `.lean` files in the repository.
+This page describes how the code is organized and how its parts depend on
+each other. For *what is proved*, see the [theorem map](theorem-map.md).
+Facts here were checked against commit `70bae84`.
 
-## 1) Two-tier architecture
+## 1. Two tiers
 
-Metatheory has two distinct layers:
+### A. Core development (`Metatheory/<Dir>/`)
 
-### A. Core formalized modules (tightly coupled)
+| Directory | Role |
+|---|---|
+| `Rewriting/` | Generic abstract rewriting: closures, confluence criteria, decreasing diagrams, certificates |
+| `Lambda/`, `CL/` | Untyped λ-calculus and combinatory logic (Church–Rosser) |
+| `TRS/`, `StringRewriting/` | Small terminating systems (Newman); `TRS/FirstOrder/` holds first-order TRS theory |
+| `STLC/`, `STLCext/`, `STLCextBool/` | Simply typed calculi: subject reduction, strong normalization, confluence |
+| `SystemF/` | Polymorphic λ-calculus: subject reduction, SN, confluence, standardization, parametricity, decidable typing |
 
-Core directories:
+The core directories share `Rewriting` (`Star`, `Confluent`, `Diamond`,
+`Terminating`, normal forms). Generic theorems are proved once and applied in
+each case study. [`Rewriting/Compat.lean`](../Metatheory/Rewriting/Compat.lean)
+provides Mathlib-style *names* (`ReflTransGen`, `IsConfluent`, …) as aliases.
+The project does **not** depend on Mathlib; its Lake manifest lists no
+packages.
 
-- `Metatheory/Rewriting`
-- `Metatheory/Lambda`
-- `Metatheory/CL`
-- `Metatheory/TRS`
-- `Metatheory/StringRewriting`
-- `Metatheory/STLC`
-- `Metatheory/STLCext`
-- `Metatheory/STLCextBool`
-- `Metatheory/SystemF`
+### B. Standalone modules (`Metatheory/*.lean`)
 
-Characteristics:
+There are 78 top-level files covering effects, macros, abstract
+interpretation, domain/game/category semantics, compilation, and advanced type
+disciplines. 76 of them import nothing. The exceptions are
+`Metatheory/SessionProc.lean`, which imports `SessionTypes`, and
+`Metatheory/Metrics.lean`, which imports core modules but declares nothing.
+Most of these files define a small local `Step`/`Path` kernel instead of using
+`Rewriting` (see [§5](#5-computational-paths-pattern-in-standalone-modules)).
 
-- Deep interdependencies across modules (especially through `Rewriting` and between typed/untyped calculi).
-- Shared proof infrastructure (`Star`, `Confluent`, `Diamond`, termination, normal forms).
-- Generic-to-specific proof reuse (e.g., proving a local property once, then lifting to confluence through generic theorems).
-- Mathlib-facing interoperability via `Rewriting/Compat.lean` (mathlib-style naming), plus targeted Mathlib imports in advanced TRS components.
+### C. Executable and artifacts
 
-### B. Extended standalone modules (broad, mostly self-contained)
+| Path | Role |
+|---|---|
+| [`Ddcert.lean`](../Ddcert.lean) | `lean_exe ddcert`: export, check and measure decreasing-diagram certificates |
+| [`artifacts/decreasing-diagrams/`](../artifacts/decreasing-diagrams/) | committed JSON certificates and CSV measurements |
+| [`scripts/`](../scripts/) | `check.sh` / `check.ps1` (build + placeholder scan), artifact regeneration, WPTE bundle |
+| `Main.lean` | prints a banner; it is **not** a Lake target |
 
-At `Metatheory/*.lean`, there are about ~70+ standalone modules (currently 78 files) covering topics like effects, macro systems, abstract interpretation, domain/game/category semantics, compilation, and advanced type disciplines.
+## 2. Core dependency graph
 
-Characteristics:
-
-- Usually self-contained, with light or no imports.
-- Repeated use of a lightweight **computational paths** style (`Step`/`Path`) rather than depending on the full generic rewriting stack.
-- Local proof algebra built from path composition and symmetry (`trans`, `symm`) and context lifting (`congrArg`-style transport).
-
----
-
-## 2) Core module dependency graph
-
-Directory-level dependencies (cross-module):
+These are the directory-level imports, computed from the `import` lines:
 
 ```text
-Rewriting      -> (foundation; no core dependency)
-Lambda         -> Rewriting
-CL             -> Rewriting
-TRS            -> Rewriting
-StringRewriting-> Rewriting
-STLC           -> Lambda, Rewriting
-STLCext        -> Rewriting
-STLCextBool    -> STLCext, Rewriting
-SystemF        -> Rewriting
+Rewriting       -> (none)
+Lambda          -> Rewriting
+CL              -> Rewriting
+TRS             -> Rewriting
+StringRewriting -> Rewriting
+STLC            -> Lambda, Rewriting
+STLCext         -> Rewriting
+STLCextBool     -> STLCext, Rewriting
+SystemF         -> Rewriting
 ```
-
-Mermaid view:
 
 ```mermaid
 graph TD
@@ -71,63 +72,37 @@ graph TD
   STLCext --> STLCextBool
 ```
 
-Representative internal pipelines:
+Pipelines inside directories:
 
-- **Lambda:** `Term → Beta → MultiStep → Parallel → Complete → Diamond → Confluence/Generic`
-- **STLCext:** `Types/Terms/Reduction/Parallel/Complete → Confluence`
-- **SystemF:** `Types/Terms/Typing → SubjectReduction + StrongReduction + StrongNormalization → Parallel/Complete/Diamond → Confluence`
-- **TRS/StringRewriting:** `Syntax/Rules → local confluence + termination → Newman-based confluence`
+- **Lambda:** `Term → Beta → MultiStep → Parallel → Complete → Diamond → Confluence / Generic`
+- **STLCext:** `Types/Terms/Reduction → Parallel/Complete → Confluence`; `Typing → Normalization`
+- **SystemF:** `Types/Terms/Typing → SubjectReduction, StrongReduction, StrongNormalization → Parallel/Complete/Diamond → Confluence`; `Standardization`, `Parametricity`, `Decidability` on top
+- **TRS, StringRewriting:** `Syntax/Rules → termination + local confluence → Newman`
+- **TRS/FirstOrder:** `Syntax → Positions → Rules → Unification(Complete) → CriticalPairs → Confluence → Completion`
+- **Decreasing diagrams:** `DecreasingDiagrams → DecreasingDiagramsCertificate → DecreasingDiagramsExternal → {ExternalBenchmarks, ExternalFamily}`; `DecreasingDiagramsExample` and `DecreasingDiagramsFamily` build on `Certificate`; `Ddcert.lean` imports all of them
 
----
-
-## 3) Core types and relations
+## 3. Core types and relations
 
 | Name | Location | Role |
 |---|---|---|
-| `Term` | `Lambda/Term.lean`, `CL/Syntax.lean`, `SystemF/Terms.lean`, `STLCext*/Terms.lean`, `TRS/FirstOrder/Syntax.lean` | Object language terms (de Bruijn in lambda/system F; first-order terms over signatures in TRS). |
-| `Ty` | `STLC/Types.lean`, `STLCext/Types.lean`, `STLCextBool/Types.lean`, `SystemF/Types.lean` | Type grammars for each calculus. |
-| `Subst` | `TRS/FirstOrder/Syntax.lean` (`Nat → Term sig`), `SystemF/StrongNormalization.lean` | Substitution models for first-order and higher-order developments. |
-| `Signature` | `TRS/FirstOrder/Syntax.lean` | Function symbols + arity for first-order TRS. |
-| `Rule` / `RuleSet` | `TRS/FirstOrder/Rules.lean` | Rewrite rules and rule predicates. |
-| `HasType` | `STLC/Typing.lean`, `STLCext/Typing.lean`, `STLCextBool/Typing.lean`, `SystemF/Typing.lean` | Typing judgments. |
-| `Step` | multiple modules | One-step reduction relation. |
-| `ParRed` | `Lambda/Parallel.lean`, `CL/Parallel.lean`, `STLCext/Parallel.lean`, `STLCextBool/Parallel.lean`, `SystemF/Parallel.lean` | Parallel reduction for diamond-style confluence proofs. |
-| `Star`, `Plus`, `Joinable`, `Diamond`, `Confluent`, `Terminating` | `Rewriting/Basic.lean` | Generic ARS closure/confluence/termination framework. |
+| `Term` | `Lambda/Term.lean`, `CL/Syntax.lean`, `SystemF/Terms.lean`, `STLCext*/Terms.lean`, `TRS/FirstOrder/Syntax.lean` | Object-language terms (de Bruijn for λ and System F; first-order terms over a `Signature` in TRS) |
+| `Ty` | `STLC/Types.lean`, `STLCext/Types.lean`, `STLCextBool/Types.lean`, `SystemF/Types.lean` | Type grammars |
+| `Subst` | `TRS/FirstOrder/Syntax.lean` (`Nat → Term sig`), `SystemF/` | Substitutions |
+| `Signature`, `Rule`, `RuleSet` | `TRS/FirstOrder/Syntax.lean`, `Rules.lean` | First-order signatures and rules |
+| `HasType` | `STLC/Typing.lean`, `STLCext/Typing.lean`, `STLCextBool/Typing.lean`, `SystemF/Typing.lean` | Typing judgments |
+| `ParRed` | `Lambda/`, `CL/`, `STLCext/`, `STLCextBool/`, `SystemF/` `Parallel.lean` | Parallel reduction |
+| `Star`, `StarHead`, `Plus`, `Joinable`, `Diamond`, `Confluent`, `SemiConfluent`, `Terminating` | `Rewriting/Basic.lean` | Generic closures and properties |
+| `LabeledARS`, `StarPred`, `LocallyDecreasing` | `Rewriting/DecreasingDiagrams.lean` | Labeled systems |
+| `StepTriple`, `RawPeakCertificate`, `RawCertifiedLocallyDecreasing`, `CompressedRawCertifiedLocallyDecreasing` | `Rewriting/DecreasingDiagramsCertificate.lean` | Certificate data |
 
----
+## 4. Key theorems
 
-## 4) Key theorems across the project
+The curated list, grouped by question and with exact names, is in the
+[theorem map](theorem-map.md).
 
-### Generic rewriting framework
+## 5. Computational paths pattern in standalone modules
 
-- `Rewriting.confluent_of_diamond` (`Rewriting/Diamond.lean`)
-- `Rewriting.confluent_of_terminating_localConfluent` (`Rewriting/Newman.lean`)
-- `Rewriting.confluent_union` (Hindley-Rosen, `Rewriting/HindleyRosen.lean`)
-- Normal-form uniqueness/existence results in `Rewriting/Basic.lean`
-
-### Lambda calculus / CL
-
-- `Lambda.confluence` (Church-Rosser, `Lambda/Confluence.lean`)
-- `Lambda.parRed_diamond` (`Lambda/Generic.lean`)
-- `CL.parRed_diamond`, `CL.confluent`, `CL.church_rosser` (`CL/Confluence.lean`)
-
-### TRS / String rewriting
-
-- `TRS.local_confluent`, `TRS.step_terminating`, TRS confluence via Newman (`TRS/Confluence.lean`)
-- `StringRewriting.local_confluent`, `StringRewriting.step_terminating`, and confluence (`StringRewriting/Confluence.lean`)
-
-### STLC / extended STLC / booleans / System F
-
-- `STLC.subject_reduction`, `STLC.strong_normalization`
-- `STLCext.subject_reduction`, `STLCext.strong_normalization`, `STLCext.confluence`
-- `STLCextBool.subject_reduction`, `STLCextBool.strong_normalization`, `STLCextBool.confluence`
-- `SystemF.subject_reduction`, `SystemF.strong_normalization`, `SystemF.confluence`
-
----
-
-## 5) Computational paths pattern in standalone modules
-
-Many standalone modules use a recurring lightweight proof kernel:
+Many standalone modules repeat a lightweight kernel:
 
 ```lean
 inductive Step (α : Type) : α → α → Type
@@ -137,52 +112,46 @@ def Path.symm : Path α a b → Path α b a
 def Path.congrArg ...
 ```
 
-Interpretation:
+- `Step`: named atomic rewrite or equational moves.
+- `Path`: an explicit proof object for a chain of steps.
+- `trans` composes chains; `symm` reverses them; `congrArg` and its variants
+  lift a path through a context.
 
-- `Step`: named atomic rewrite/equational moves.
-- `Path`: explicit proof object for multi-step chains.
-- `trans`: composition of chains (path concatenation).
-- `symm`: reversible reasoning.
-- `congrArg` (and variants): lift paths through context/formers.
+This gives each file a small domain-specific equational framework, without the
+generic ARS stack. It also means results in these files are about their own
+local `Step` relation, and do not connect to the core theorems.
 
-This functions as a local, domain-specific rewriting/equality framework without requiring the full generic ARS stack in each standalone file.
+## 6. Design decisions
 
----
+**De Bruijn indices** (`Lambda`, the STLC family, `SystemF`). These avoid
+α-conversion and give structural recursion for shifting and substitution.
+The substitution lemmas (`shift_shift_comm`, `subst_subst_gen`, …) are in
+`Lambda/Term.lean`.
 
-## 6) Design decisions
+**Parallel reduction for confluence** (`Lambda`, `CL`, `STLCext`,
+`STLCextBool`, `SystemF`). Each defines `ParRed` and a `complete` development,
+proves the diamond property, and then applies `Rewriting.confluent_of_diamond`.
 
-### De Bruijn indices
+**Reducibility for strong normalization** (`STLC/Normalization.lean`,
+`STLCext/Normalization.lean`, `SystemF/StrongNormalization.lean`). Each
+defines a reducibility predicate, proves the CR properties and a fundamental
+lemma, and derives SN. `STLCextBool` instead obtains SN by erasure into
+`STLCext`.
 
-- Used in `Lambda`, `STLC`-adjacent term layers, and `SystemF`.
-- Avoids alpha-conversion bureaucracy and gives direct structural recursion for substitution/shift lemmas.
+**Certificates are data, soundness is a theorem**
+(`DecreasingDiagramsCertificate.lean`). Certificates are proof-free
+structures with a boolean checker and a proof that the checker is sound.
+Completeness of the step list is a separate hypothesis, because it cannot be
+decided for infinite relations. See
+[decreasing-diagrams.md](decreasing-diagrams.md#the-certificate-layer).
 
-### Parallel reduction for confluence
+## 7. Parked code
 
-- Core confluence strategy in `Lambda`, `CL`, `STLCext`, `STLCextBool`, and `SystemF`.
-- Standard pipeline: define `ParRed` + `complete` development, prove diamond, then apply generic `confluent_of_diamond`.
+Seven `TRS/FirstOrder` modules (orderings, LPO, dependency pairs, case studies,
+examples) compile to no declarations. Their bodies are commented out behind
+`TODO: Fix Mathlib dependency` notes. The full list is in
+[theorem-map.md](theorem-map.md#parked-modules).
 
-### Tait/logical-relations method for strong normalization
-
-- Used in `STLC/Normalization.lean`, `STLCext/Normalization.lean`, and `SystemF/StrongNormalization.lean`.
-- Main shape: reducibility candidates / reducibility predicate / fundamental lemma / SN corollary.
-
----
-
-## 7) Future work and currently parked pieces
-
-### TRS FirstOrder case-study modules are intentionally parked
-
-The following files contain TODO comment blocks around substantial proof/code regions tied to missing dependency alignment (e.g., `Fin.cons`, `List.Shortlex`, related Mathlib APIs):
-
-- `TRS/FirstOrder/GroupTheory.lean`
-- `TRS/FirstOrder/BooleanCaseStudy.lean`
-- `TRS/FirstOrder/DependencyPairs.lean`
-
-Related TODO marker:
-
-- `TRS/FirstOrder/Examples.lean` includes a restoration note for `Ordering/DependencyPairs`.
-
-### STLCext confluence is already present
-
-`Metatheory/STLCext/Confluence.lean` exists and proves confluence (Church-Rosser form) using the same parallel-reduction + diamond architecture as other core calculi.
-
+`Metatheory/Metrics.lean` also declares nothing, for a different reason: it is
+a list of `#check` commands, and its docstring is out of date (it still calls
+decreasing diagrams "definitions only").
