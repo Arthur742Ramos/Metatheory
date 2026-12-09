@@ -5,6 +5,8 @@
 
 A comprehensive **programming language metatheory library for Lean 4**, now spanning **130+ Lean files and 58K+ lines** of mechanized proofs and metatheoretic case studies.
 
+**Research documentation:** start at [`docs/README.md`](docs/README.md) for the [theorem map](docs/theorem-map.md), the [reproducibility guide](docs/reproducibility.md), and the [research agenda](docs/research-agenda.md).
+
 ## Overview
 
 Metatheory formalizes core results from programming language theory:
