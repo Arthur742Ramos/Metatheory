@@ -7,7 +7,9 @@
 # well-formed but invalid certificate, `parse failed` for malformed JSON).
 #
 # Unlike scripts/regenerate-decreasing-diagrams-artifacts.sh, this script
-# never writes to the repository, so it can run against published snapshots.
+# never modifies tracked files, so it can run against published snapshots.
+# (`lake build ddcert` may still write build outputs under the git-ignored
+# .lake/ directory.)
 #
 # Usage: scripts/check-ddcert-fixtures.sh
 set -uo pipefail

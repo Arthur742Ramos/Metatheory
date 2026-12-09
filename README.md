@@ -56,12 +56,15 @@ cd Metatheory
 lake build
 ```
 
-Optional strict check (placeholders + axioms/constants):
+Optional strict check (placeholders + axioms/constants; needs Bash and Python 3):
 
 ```bash
-bash scripts/check.sh                                         # Linux/macOS
-powershell -ExecutionPolicy Bypass -File scripts/check.ps1    # Windows
+bash scripts/check.sh
 ```
+
+`scripts/check.sh` strips Lean comments before scanning. `scripts/check.ps1`
+does not: it scans raw text and currently fails on comment text such as
+"sorry-free" in module headers, so it is not a passing strict check.
 
 ## No Sorries / Axioms
 
@@ -129,7 +132,9 @@ right. Every label used in the valley (`1`) is below both peak labels (`3` and `
 For `check-external`, the guarantee is
 
 ```lean
-theorem CompressedRawCertifiedLocallyDecreasing.confluent_of_selfContainedCheck_eq_true
+-- in namespace Rewriting.CompressedRawCertifiedLocallyDecreasing,
+-- with {α : Type u} {L : Type v} {lt : L → L → Prop}
+theorem confluent_of_selfContainedCheck_eq_true [DecidableEq α] [DecidableEq L] [DecidableRel lt]
     (wf : WellFounded lt) {raw : CompressedRawCertifiedLocallyDecreasing α L}
     (hcheck : raw.selfContainedCheck (lt := lt) = true) :
     Confluent (LabeledUnion raw.embeddedRelation)
@@ -155,10 +160,14 @@ the CLI glue in `Ddcert.lean`. The `native_decide` regression theorems in
 - Nodes and labels are natural numbers. The label order is fixed to `<` on
   `Nat`. You cannot supply your own order.
 - Valleys use the symmetric shape of `LocallyDecreasing` in
-  `Rewriting/DecreasingDiagrams.lean`: every step on both closing paths must
-  carry a label strictly below *both* peak labels. van Oostrom's full shape
-  also allows, on each side, one step carrying the opposite peak's label and
-  steps below either peak label after it. That shape is not supported.
+  `Rewriting/DecreasingDiagrams.lean`. For a peak `b ←α a →β c`, the checker
+  accepts a valley `b ↠ d ↞ c` only if every step on both closing paths
+  carries a label `l` with `l < α` and `l < β`.
+- That is stricter than an admissible van Oostrom valley, which may close
+  `b ↠ d` as: steps with labels `< α`, then at most one step labelled `β`,
+  then steps with labels `< α` or `< β` (and symmetrically from `c`, with `α`
+  and `β` swapped). The checker does not accept valleys that use this extra
+  freedom, and nothing in the library proves the general van Oostrom theorem.
 - Compressed artifacts list only non-trivial peaks, in the orientation given by
   step-list order. Trivial or duplicate symmetric entries make the check fail.
   Raw artifacts list every peak, including trivial ones and both orientations.
@@ -187,7 +196,10 @@ check failed: external certificate rejected examples/ddcert/scope-limit-rejected
 
 The only way to close `1 ←² 0 →¹ 2` is the step `2 →² 1`, and its label `2` is
 not below the peak label `2`. So no certificate for this labeling can pass,
-even though the system is confluent. (van Oostrom's full shape would accept it.)
+even though the system is confluent. This valley is admissible for van Oostrom
+(with `α = 2`, `β = 1`: the `b = 1` side is empty, and the `c = 2` side is the
+single step labelled `α`, with empty prefix and suffix), but the current
+checker rejects it.
 Relabeling to `3, 2, 1` gives `tiny-ok.json`, which passes. `ddcert` does not
 search for labelings.
 
@@ -201,9 +213,12 @@ scripts/check-ddcert-fixtures.sh
 This runs `lake exe ddcert` on every committed fixture under
 `artifacts/decreasing-diagrams/` and `examples/ddcert/`. Each positive fixture
 must print `ok:`. Each negative fixture must be rejected for its expected
-reason (`check failed` or `parse failed`). The script writes nothing. By
-contrast, `scripts/regenerate-decreasing-diagrams-artifacts.sh` overwrites the
-published artifacts; see
+reason (`check failed` or `parse failed`). The script does not modify any
+tracked file, so it can run against a published snapshot. It does run
+`lake build ddcert`, which may write build outputs under the git-ignored
+`.lake/` directory. By contrast,
+`scripts/regenerate-decreasing-diagrams-artifacts.sh` overwrites the published
+artifacts; see
 [`artifacts/decreasing-diagrams/README.md`](artifacts/decreasing-diagrams/README.md).
 
 ## Quick Start
