@@ -53,9 +53,15 @@ van Oostrom's theorem.
 This difference matters in practice. Take the three-element system
 `a → b`, `b → a`, `a → c`. It is confluent, because every element reaches the
 normal form `c`. Yet no labeling makes it `LocallyDecreasing` under any
-well-founded order, even when one step carries several labels. The peak
-`b ← a → c` must close at `c`, and the only way into `c` is the step `a → c`,
-whose label would have to be smaller than itself. With van Oostrom's
+well-founded order, even when one step carries several labels. Take any label
+`l` of the edge `a → c`, and the peak `b ← a →l c`. Since `c` is a normal form,
+the peak must close at `c`, and the only step into `c` is `a → c`. So the path
+from `b` ends with `a → c` under some label `l'` that must be below `l`. Thus
+every label of `a → c` forces a strictly smaller label of the same edge, which
+gives an infinite descending chain and contradicts well-foundedness. If each
+edge has a single label, `l'` is `l` itself and the contradiction is immediate.
+With several labels per edge, `l'` may be a different label of `a → c`. The Lean
+proof is a well-founded induction over the labels of `a → c`. With van Oostrom's
 condition, the labeling `a→b : 1`, `b→a : 0`, `a→c : 1` works, using `a → c` as
 the facing step.
 
@@ -75,8 +81,12 @@ These three claims are easy to confuse. Keep them apart in writing:
 1. **Existential completeness of the method.** For the *original* criterion,
    every confluent countable ARS has some labeling that makes it decreasing
    (van Oostrom 1994). Endrullis, Klop and Overbeek (FSCD 2018) show that two
-   labels suffice. This is mathematics from the literature. The repository does
-   not formalize it.
+   labels suffice. Endrullis, Ivanov and van Raamsdonk (arXiv:2610.06368,
+   October 2026, preprint) state in their abstract that every confluent system,
+   with no countability restriction, has a locally decreasing labeling with
+   three labels, that two labels do not suffice in general, and that the proof
+   is machine-checked in Isabelle/HOL and Lean. This is mathematics from the
+   literature. The repository does not formalize it.
 2. **Completeness of the formalized criterion.** For the symmetric strict
    `LocallyDecreasing` in this repository, existential completeness **fails**,
    even for finite systems (the example above).
@@ -180,9 +190,15 @@ When `ddcert check-external f.json` prints `ok`, you are relying on:
 Theorems such as `RewritingExternalFamily.compressed5_confluent` and
 `RewritingFamily.step5_confluent_via_file` bring a committed JSON file into a
 Lean proof with `include_str` and `native_decide`. They are **Proved
-(compiler-trusted)**: `#print axioms` lists `Lean.ofReduceBool` and
-`Lean.trustCompiler`. By contrast, `RewritingFamily.step_confluent` (for every
-`n`, with no file involved) uses only `propext` and `Quot.sound`.
+(compiler-trusted)**. Under Lean 4.24.0, `#print axioms` gives exactly
+`[propext, Lean.ofReduceBool, Lean.trustCompiler, Quot.sound]` for
+`compressed5_confluent` and
+`[propext, Classical.choice, Lean.ofReduceBool, Lean.trustCompiler, Quot.sound]`
+for `step5_confluent_via_file`
+([full output](reproducibility.md#sorry-and-axiom-audit)). By contrast,
+`RewritingFamily.step_confluent` (for every `n`, with no file involved) uses
+only `propext` and `Quot.sound`. A `ddcert` run produces no theorem at all, so
+there is no `#print axioms` output for it; its trust base is the list above.
 
 ## Artifacts and experiments
 
@@ -212,13 +228,17 @@ deterministic:
 | 100 | 505 | 101 | 115,757 | 34,500 |
 
 The committed CSV ([`wpte-2026/external-family-stats-100.csv`](../artifacts/decreasing-diagrams/wpte-2026/external-family-stats-100.csv))
-records a compressed check time of 18,603 µs at `n = 100`. A rerun on the
-4-core container used for this docs pass measured 15,599 µs. Treat the
+records a compressed check time of 18,603 µs at `n = 100`. Reruns on 4-core
+containers measured 15,599 µs and 11,592 µs. Treat the
 timings as machine-dependent, and the sizes as exact.
 
-So compression cuts the size by a constant factor (about 70% fewer JSON bytes
-here). The artifacts still grow linearly with the number of steps. That growth
-is the starting point for [agenda item A2](research-agenda.md#a2-compact-symbolic-certificates-for-finitely-presented-systems).
+On this family, compression removes about 70% of the JSON bytes, and both
+formats still grow roughly linearly in `n` (compressed: 64.6 bytes per step at
+`n = 0`, 68.3 at `n = 100`). In general an explicit artifact is at least linear
+in the number of steps, because it lists them all. That is only a lower bound:
+the total size also depends on the valley paths, whose length the format does
+not bound.
+The family's linear growth is the starting point for [agenda item A2](research-agenda.md#a2-compact-symbolic-certificates-for-finitely-presented-systems).
 
 ## Related work
 
@@ -249,13 +269,28 @@ criterion or checker as new on points these works already cover.
   14:1–14:15, [doi:10.4230/LIPIcs.FSCD.2018.14](https://doi.org/10.4230/LIPIcs.FSCD.2018.14).
   This is an existential completeness result for the original criterion
   ([claim 1](#three-different-completeness-claims)).
+- **Endrullis, Ivanov and van Raamsdonk (2026).** *Decreasing Diagrams are
+  Complete for Confluence.* arXiv:2610.06368 [cs.LO], v1 submitted
+  5 October 2026, [arXiv:2610.06368](https://arxiv.org/abs/2610.06368).
+  A preprint. According to its abstract, it answers van Oostrom's completeness
+  question (RTA open problem 56) for confluent systems of arbitrary
+  cardinality: three labels suffice, and two do not, already at ℵ₁. The
+  abstract also says the development is machine-checked in Isabelle/HOL and
+  Lean. This is existential completeness
+  ([claim 1](#three-different-completeness-claims)), a separate question from
+  checking a given certificate, which is what `ddcert` does. Only the abstract
+  was read for these docs; the formal development was not inspected. Because a
+  Lean formalization about decreasing diagrams exists there, do not describe
+  this repository as the first Lean work on decreasing diagrams.
 - **CPF/CeTA.** Sternagel and Thiemann, *The Certification Problem Format*
   (arXiv:1410.8220, 2014); Thiemann and Sternagel, *Certification of
   Termination Proofs Using CeTA* (TPHOLs 2009).
 
-What this repository adds is narrower. It is a Lean 4 development with an
-explicit finite certificate data type, a canonical compressed form with
-proved round-trip properties, a self-contained semantics in which the
+These docs do not claim that this repository's checker is the first certified
+checker for decreasing-diagram certificates; CeTA's rule-labeling support
+(Nagele and Zankl, above) is earlier. What this repository adds is narrower.
+It is a Lean 4 development with an explicit finite certificate data type, a
+canonical compressed form with proved round-trip properties, a self-contained semantics in which the
 certificate defines the relation, and a regression corpus of positive and
 negative artifacts. Whether that adds up to a contribution worth publishing
 depends on comparison with the works above, and in particular on the gap

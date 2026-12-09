@@ -15,16 +15,16 @@ lists none.
 ```bash
 git clone https://github.com/Arthur742Ramos/Metatheory.git
 cd Metatheory
-lake build Metatheory ddcert        # name the targets; see the note below
+lake build Metatheory ddcert        # explicit targets; see the note below
 lake exe ddcert check-external artifacts/decreasing-diagrams/external/fan3.json
 lake exe ddcert check-external artifacts/decreasing-diagrams/negative/fan3-missing-peak.json   # expected: rejected, exit 1
 ```
 
-> **Name the build targets.** `lakefile.toml` declares no `defaultTargets`, so a
-> bare `lake build` finishes with `Build completed successfully (0 jobs)` and
-> compiles nothing. The root README, `scripts/check.sh` and both CI workflows
-> call bare `lake build`. Until that is fixed, use `lake build Metatheory ddcert`.
-> See [reproducibility](reproducibility.md#build) for details.
+> **Name the build targets.** These docs always write
+> `lake build Metatheory ddcert`. Naming the targets builds the library and the
+> checker whether or not the `lakefile.toml` you have checked out declares
+> `defaultTargets`. What a bare `lake build` builds depends on that field, so
+> these docs make no claim about it. See [reproducibility](reproducibility.md#build).
 
 On a 4-core container, a clean `lake build Metatheory ddcert` built 176 jobs in
 about 45 s of wall-clock time (toolchain download not counted).
@@ -48,7 +48,7 @@ These docs label every claim with one of the following:
 | Label | Meaning |
 |---|---|
 | **Proved** | A Lean theorem checked by the kernel. `#print axioms` shows only `propext`, `Quot.sound`, and possibly `Classical.choice`. |
-| **Proved (compiler-trusted)** | A Lean theorem whose proof uses `native_decide`, so it also depends on `Lean.ofReduceBool` / `Lean.trustCompiler`. |
+| **Proved (compiler-trusted)** | A Lean theorem whose proof uses `native_decide`. Under Lean 4.24.0, `#print axioms` then also lists `Lean.ofReduceBool` and `Lean.trustCompiler` ([exact output](reproducibility.md#sorry-and-axiom-audit)). |
 | **Executable** | The answer comes from running compiled code (`lake exe ddcert …`). The algorithm's soundness is proved, but no proof term is produced for this particular run. |
 | **Experiment** | Measured sizes and timings. Timings depend on the machine; sizes are deterministic. |
 | **Open** | Not established in this repository. Labelled as a question, never as a result. |

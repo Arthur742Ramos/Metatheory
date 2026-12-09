@@ -17,8 +17,8 @@ cd Metatheory
 lake build Metatheory ddcert
 ```
 
-Name the targets. A bare `lake build` compiles nothing in this repository
-([why](reproducibility.md#build)).
+The targets are named explicitly, so the command works the same whether or not
+`lakefile.toml` declares `defaultTargets` ([details](reproducibility.md#build)).
 
 To check a scratch file against the built library:
 

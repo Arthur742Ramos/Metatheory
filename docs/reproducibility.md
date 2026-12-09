@@ -33,25 +33,31 @@ With 4 cores it took about 45 s wall-clock, excluding the toolchain download.
 The build output includes `info:` lines from `Metatheory/Metrics.lean`, which
 is a file of `#check` commands. They are not warnings.
 
-Bare `lake build` prints `Build completed successfully (0 jobs).` and compiles
-nothing, because [`lakefile.toml`](../lakefile.toml) has no `defaultTargets`.
-The following all call bare `lake build`, so none of them currently builds the
-library:
+These docs name the targets explicitly. A bare `lake build` builds whatever the
+`defaultTargets` field of the checked-out [`lakefile.toml`](../lakefile.toml)
+lists, and that field differs between commits. The explicit command builds the
+same two targets either way. To see what bare `lake build` would build on your
+checkout, run:
+
+```bash
+grep -n defaultTargets lakefile.toml   # no output: the field is not set
+```
+
+The following call bare `lake build`, so what they compile also depends on that
+field:
 
 - the root README build instructions;
 - [`scripts/check.sh`](../scripts/check.sh) and `scripts/check.ps1`;
 - `.github/workflows/ci.yml`;
 - `.github/workflows/lean_action_ci.yml` (the `lean-action` default).
 
-The artifact scripts are unaffected: they call `lake build Metatheory ddcert`
-explicitly.
+The artifact scripts call `lake build Metatheory ddcert` explicitly.
 
 ## Sorry and axiom audit
 
 The text checks in `scripts/check.sh` (no `sorry`, `admit`, `axiom` or
-`constant` in `.lean` files) do pass. But because of the build issue above,
-that script does not prove the library compiles. Use the explicit build
-followed by `#print axioms`:
+`constant` in `.lean` files) do pass. Text checks do not show which axioms a
+theorem uses, so build the targets explicitly and run `#print axioms`:
 
 ```bash
 lake build Metatheory ddcert
@@ -61,6 +67,7 @@ import Metatheory
 #print axioms Rewriting.CompressedRawCertifiedLocallyDecreasing.confluent_of_selfContainedCheck_eq_true
 #print axioms Metatheory.RewritingFamily.step_confluent
 #print axioms Metatheory.RewritingExternalFamily.compressed5_confluent
+#print axioms Metatheory.RewritingFamily.step5_confluent_via_file
 #print axioms Metatheory.Lambda.confluence
 #print axioms Metatheory.STLC.strong_normalization
 #print axioms Metatheory.SystemF.strong_normalization
@@ -70,32 +77,59 @@ EOF
 lake env lean /tmp/Axioms.lean
 ```
 
-Observed output, summarized:
+Observed output with `Lean (version 4.24.0, x86_64-unknown-linux-gnu, commit
+797c613eb9b6d4ec95db23e3e00af9ac6657f24b, Release)`, summarized (axioms in the
+order Lean prints them):
 
 | Theorem | Axioms |
 |---|---|
 | `Rewriting.confluent_of_locallyDecreasing` | none |
 | `…confluent_of_selfContainedCheck_eq_true` (compressed) | `propext`, `Quot.sound` |
 | `Metatheory.RewritingFamily.step_confluent` | `propext`, `Quot.sound` |
-| `Metatheory.RewritingExternalFamily.compressed5_confluent` | `propext`, `Quot.sound`, **`Lean.ofReduceBool`, `Lean.trustCompiler`** |
+| `Metatheory.RewritingExternalFamily.compressed5_confluent` | `propext`, **`Lean.ofReduceBool`, `Lean.trustCompiler`**, `Quot.sound` |
+| `Metatheory.RewritingFamily.step5_confluent_via_file` | `propext`, `Classical.choice`, **`Lean.ofReduceBool`, `Lean.trustCompiler`**, `Quot.sound` |
 | `Metatheory.Lambda.confluence` | `propext`, `Quot.sound` |
 | `Metatheory.STLC.strong_normalization` | `propext`, `Quot.sound` |
 | `Metatheory.SystemF.strong_normalization` | `propext`, `Classical.choice`, `Quot.sound` |
 | `Metatheory.SystemF.confluence` | `propext`, `Quot.sound` |
 | `Metatheory.TRS.FirstOrder.confluent_of_terminating_criticalPairsJoinable` | `propext`, `Quot.sound` |
 
-Fourteen files use `native_decide`. Any theorem that depends on one of them
-inherits `Lean.ofReduceBool`. To find them, run
-`grep -rln native_decide Metatheory`.
+The two file-backed theorems are the ones proved with `native_decide`. Their
+exact output under Lean 4.24.0 was:
+
+```text
+'Metatheory.RewritingExternalFamily.compressed5_confluent' depends on axioms: [propext,
+ Lean.ofReduceBool,
+ Lean.trustCompiler,
+ Quot.sound]
+'Metatheory.RewritingFamily.step5_confluent_via_file' depends on axioms: [propext,
+ Classical.choice,
+ Lean.ofReduceBool,
+ Lean.trustCompiler,
+ Quot.sound]
+```
+
+`Lean.ofReduceBool` and `Lean.trustCompiler` are how Lean 4.24.0 records trust
+in compiled evaluation. Other Lean versions were not checked, and may report
+`native_decide` differently, so rerun the audit after any toolchain change.
+Fourteen files under `Metatheory/` use `native_decide`
+(`grep -rln native_decide Metatheory`). Only the two theorems above were
+audited. Check each theorem you cite with `#print axioms` rather than inferring
+its axioms from the file it lives in.
 
 ## Checking this map
 
 Every fully qualified name in [`theorem-map.md`](theorem-map.md) and the other
-pages here resolves with `#check`. That is 56 constant names, checked by
-generating a file of `#check @Name` lines and running `lake env lean` on it;
-module and namespace names were excluded. The Lean code blocks that start with
-`import Metatheory` were each compiled as written. Module counts and the
-"parked" status come from counting the constants each module contributes to
+pages here resolves with `#check`. They were checked by generating a file of
+`#check @Name` lines (under `open Rewriting Metatheory`, so partially qualified
+names such as `RewritingFamily.step_confluent` are included) and running
+`lake env lean` on it. In the latest pass that was 61 constant names, all
+resolved; the four module or namespace names (`Metatheory.Basic`,
+`Metatheory.Lambda`, `Metatheory.Metrics`, `Metatheory.RewritingExternalFamily`)
+were excluded. The five Lean code blocks that start with `import Metatheory`
+were each compiled as written, without errors. Every relative link and
+`#anchor` in these pages was checked against the files and their headings.
+Module counts and the "parked" status come from counting the constants each module contributes to
 the compiled environment, not from reading comments.
 
 ## Re-checking and regenerating artifacts
@@ -218,7 +252,8 @@ checked with `grep` over `scripts/`, `.github/` and `build-draft.sh`.
 
 - Building the LaTeX papers: no TeX installation was available.
 - `scripts/prepare-wpte-2026.sh` and `scripts/check.ps1`.
-- GitHub CI on this branch: this PR changes only Markdown, and CI does not
-  build the library anyway (see [Build](#build)).
+- GitHub CI on this branch: this PR changes only Markdown. Whether CI's bare
+  `lake build` compiles the library depends on `defaultTargets` (see
+  [Build](#build)).
 - The ~78 standalone modules, beyond the facts that they compile and contribute
   declarations.

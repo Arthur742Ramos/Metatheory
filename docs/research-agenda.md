@@ -37,7 +37,12 @@ This is a reproduction of known mathematics in a new system. Describe it that
 way.
 
 Proof of the counterexample (checked against commit `70bae84` with
-`lake env lean`; it depends on no axioms; not yet in the library):
+`lake env lean`; `#print axioms` reports that `not_locallyDecreasing` and
+`base_confluent` depend on no axioms; not yet in the library). The argument in
+`key`: every label `lc` of the edge `a → c` yields, from the peak
+`b ← a →lc c`, a label of the same edge that is strictly below `lc`. That
+contradicts well-foundedness. With several labels per edge the smaller label
+need not be `lc` itself.
 
 ```lean
 import Metatheory
@@ -103,11 +108,28 @@ end Counter
 ## A2. Compact symbolic certificates for finitely presented systems
 
 **Known.** A self-contained artifact lists every step of a finite relation, so
-its size is Θ(number of steps). Canonical compression removes a constant
-fraction of that (about 70% of the JSON bytes on the generated family) but does
-not change the growth rate. For a relation with infinitely many steps, the
-self-contained mode cannot be used at all, and `StepsComplete` becomes a proof
-obligation outside the checker. Prior art already handles some finitely
+its size is at least linear in the number of steps. That is a lower bound only.
+The full certificate also contains a certificate per peak with its valley
+paths, and the format does not bound the length of those paths, so the step
+count gives no upper bound on the total size. On the
+generated external family the measured sizes are (exact, deterministic; from
+`lake exe ddcert stats-external-family-range 100`):
+
+| n | steps | raw certs | compressed certs | raw JSON bytes | compressed JSON bytes | compressed bytes / step |
+|---|---|---|---|---|---|---|
+| 0 | 5 | 7 | 1 | 1,065 | 323 | 64.6 |
+| 10 | 55 | 77 | 11 | 11,995 | 3,532 | 64.2 |
+| 50 | 255 | 357 | 51 | 57,357 | 17,000 | 66.7 |
+| 100 | 505 | 707 | 101 | 115,757 | 34,500 | 68.3 |
+
+On this family, compression removes about 70% of the JSON bytes and about 85%
+of the certificates. Both sizes grow roughly linearly in `n`; bytes per step
+creep up slowly because the decimal numerals get longer. These numbers describe
+this one family, not certificates in general.
+
+For a relation with infinitely many steps, the self-contained mode cannot be
+used at all, and `StepsComplete` becomes a proof obligation outside the
+checker. Prior art already handles some finitely
 presented systems: CeTA checks rule-labeling certificates for left-linear TRSs
 (Nagele and Zankl, RTA 2015; LMCS 2017), and those TRSs are finite
 presentations of usually infinite ARSs. In Lean, the typed family
@@ -134,8 +156,10 @@ lake exe ddcert stats-external-family-range 100   # CSV: n, steps, …, compress
 ```
 
 At `n = 100` the baseline is 505 steps, 101 compressed certificates and
-34,500 compressed JSON bytes. The recorded compressed check time is 18,603 µs
-in the committed CSV, and 15,599 µs on the docs-pass machine.
+34,500 compressed JSON bytes. A rerun reproduced every non-timing column of the
+committed CSV exactly. The compressed check time at `n = 100` is 18,603 µs in
+the committed CSV; reruns on 4-core containers measured 15,599 µs and
+11,592 µs.
 
 **Success criteria** (all of them):
 
@@ -168,9 +192,12 @@ or that this repository would be first to build them.
 
 ## A3. Reduce what the checker trusts
 
-**Known.** `ddcert` runs compiled code. The file-backed theorems depend on
-`Lean.ofReduceBool` and `Lean.trustCompiler` through `native_decide`
-([trust base](decreasing-diagrams.md#trust-base)).
+**Known.** `ddcert` runs compiled code. Under Lean 4.24.0, `#print axioms`
+for the two file-backed theorems (`compressed5_confluent`,
+`step5_confluent_via_file`) lists `Lean.ofReduceBool` and `Lean.trustCompiler`,
+which come from `native_decide`
+([exact output](reproducibility.md#sorry-and-axiom-audit),
+[trust base](decreasing-diagrams.md#trust-base)).
 
 **Question.** Up to what artifact size can kernel evaluation (`decide`) replace
 `native_decide` in the file-backed theorems, and at what elaboration cost?
@@ -200,11 +227,12 @@ external use.
 These block or distort the items above, but none of them is a research
 question.
 
-- `lakefile.toml` has no `defaultTargets`, so bare `lake build` builds nothing.
-  The CI workflows, `scripts/check.sh` and the root README all use bare
-  `lake build`, so CI does not compile the library. The fix is
-  `defaultTargets = ["Metatheory", "ddcert"]` or explicit targets in CI.
-  That change belongs in a separate PR.
+- The CI workflows, `scripts/check.sh` and the root README use bare
+  `lake build`. They compile the library only if `lakefile.toml` declares
+  `defaultTargets` that include it. Setting that field
+  (`defaultTargets = ["Metatheory", "ddcert"]`) or naming targets in CI belongs
+  in a build PR, not here. These docs name the targets explicitly, so they hold
+  either way.
 - Seven `TRS/FirstOrder` modules are parked
   ([list](theorem-map.md#parked-modules)). Either restore them or stop
   describing them as available in the README and in `paper/README.md`.
