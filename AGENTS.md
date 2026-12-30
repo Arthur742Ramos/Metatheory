@@ -39,6 +39,12 @@ Ensure there are no `sorry` placeholders, no new build errors, and no build warn
 
 Summarize what changed and which command(s) you ran.
 
+## Theorem audits
+
+Use [lean-theorem-audit](.agents/skills/lean-theorem-audit/SKILL.md) for new or
+materially changed Lean theorem statements, headline claims backed by Lean, and
+reviews of formal theorem correctness.
+
 ## Useful Commands
 
 ```bash
